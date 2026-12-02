@@ -1,0 +1,1 @@
+# Auto-qte-Azure-Nosferatu
