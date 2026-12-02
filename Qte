@@ -1,0 +1,231 @@
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+if type(env.__AutoQTE_Unload) == "function" then pcall(env.__AutoQTE_Unload) end
+
+local ref = cloneref or clonereference or function(x) return x end
+local Players = ref(game:GetService("Players"))
+local RunService = ref(game:GetService("RunService"))
+local UserInputService = ref(game:GetService("UserInputService"))
+local ReplicatedStorage = ref(game:GetService("ReplicatedStorage"))
+local VIM = ref(game:GetService("VirtualInputManager"))
+
+local lp = Players.LocalPlayer
+if not lp then return end
+
+local rng = Random.new()
+local conns, activeConns, unloaded = {}, {}, false
+local deviceMod
+
+do
+	local ok, mod = pcall(function() return require(ReplicatedStorage.Modules.Utilities.Device) end)
+	if ok and type(mod) == "table" and type(mod.GetPlayerDevice) == "function" then
+		deviceMod = mod
+	end
+end
+
+local function bind(list, c)
+	if c then list[#list + 1] = c end
+	return c
+end
+
+local function unbind(list)
+	for i = #list, 1, -1 do
+		pcall(list[i].Disconnect, list[i])
+		list[i] = nil
+	end
+end
+
+local function getDevice()
+	if deviceMod then
+		local ok, dev = pcall(deviceMod.GetPlayerDevice, deviceMod)
+		if ok and type(dev) == "string" then return dev end
+	end
+	local attr = lp:GetAttribute("Device")
+	if type(attr) == "string" then return attr end
+	if UserInputService.GamepadEnabled and not UserInputService.KeyboardEnabled then return "Console" end
+	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then return "Mobile" end
+	return "PC"
+end
+
+local function tapKey(kc)
+	VIM:SendKeyEvent(true, kc, false, game)
+	task.delay(0.03, VIM.SendKeyEvent, VIM, false, kc, false, game)
+end
+
+local function tapTouch(id, x, y)
+	VIM:SendTouchEvent(id, 0, x, y)
+	task.delay(0.03, VIM.SendTouchEvent, VIM, id, 2, x, y)
+end
+
+local function fireBtn(btn)
+	if typeof(firesignal) == "function" and pcall(firesignal, btn.MouseButton1Down) then return end
+	if typeof(getconnections) == "function" then
+		local ok, list = pcall(getconnections, btn.MouseButton1Down)
+		if ok and type(list) == "table" and #list > 0 then
+			for i = 1, #list do pcall(list[i].Fire, list[i]) end
+			return
+		end
+	end
+	local pos = btn.AbsolutePosition + btn.AbsoluteSize * 0.5
+	tapTouch(43, pos.X, pos.Y)
+end
+
+local PC_KEYS = {
+	W = Enum.KeyCode.W, ["↑"] = Enum.KeyCode.W,
+	A = Enum.KeyCode.A, ["←"] = Enum.KeyCode.A,
+	S = Enum.KeyCode.S, ["↓"] = Enum.KeyCode.S,
+	D = Enum.KeyCode.D, ["→"] = Enum.KeyCode.D,
+}
+for _, kc in ipairs({ Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D }) do
+	local ok, s = pcall(UserInputService.GetStringForKeyCode, UserInputService, kc)
+	if ok and type(s) == "string" and s ~= "" then
+		PC_KEYS[s], PC_KEYS[s:upper()] = kc, kc
+	end
+end
+
+local DPAD = {
+	{ "DPadLeft", Enum.KeyCode.DPadLeft },
+	{ "DPadRight", Enum.KeyCode.DPadRight },
+	{ "DPadUp", Enum.KeyCode.DPadUp },
+	{ "DPadDown", Enum.KeyCode.DPadDown },
+}
+
+local function resolveNosKey(btn)
+	local img = btn.Image or ""
+	for i = 1, 4 do
+		if img:find(DPAD[i][1], 1, true) then return DPAD[i][2] end
+	end
+	local lbl = btn:FindFirstChildOfClass("TextLabel")
+	return lbl and lbl.Text ~= "" and (PC_KEYS[lbl.Text] or PC_KEYS[lbl.Text:upper()]) or nil
+end
+
+local function handleAzure(qte, line)
+	local dev = getDevice()
+	local targets, prevX, lastClick = {}, line.Position.X.Scale, 0
+	local rsConn
+	rsConn = bind(activeConns, RunService.RenderStepped:Connect(function()
+		if unloaded or not qte.Parent or not line.Parent then
+			if rsConn then rsConn:Disconnect() end
+			return
+		end
+		local x, now = line.Position.X.Scale, os.clock()
+		if now - lastClick >= 0.14 then
+			for _, z in ipairs(qte:GetChildren()) do
+				if z:IsA("GuiObject") and z.Visible and z.Name:sub(1, 4) == "Zone" and z.Name ~= "Zone" then
+					local c, hw = z.Position.X.Scale, z.Size.X.Scale * 0.5
+					if hw > 0.005 then
+						local t = targets[z]
+						if not t or math.abs(c - t.c) > 0.002 then
+							t = { c = c, off = rng:NextNumber(-0.52, 0.52) }
+							targets[z] = t
+						end
+						local hit = c + hw * t.off
+						if x >= c - hw * 0.72 and x <= c + hw * 0.72 then
+							if (prevX <= hit and x >= hit) or (prevX >= hit and x <= hit) or math.abs(x - hit) <= 0.022 then
+								lastClick = now
+								if dev == "PC" then
+									tapKey(Enum.KeyCode.Space)
+								elseif dev == "Mobile" then
+									local cam = workspace.CurrentCamera
+									local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+									tapTouch(42, vp.X * 0.5, vp.Y * 0.12)
+								else
+									tapKey(Enum.KeyCode.ButtonR2)
+								end
+								break
+							end
+						end
+					end
+				end
+			end
+		end
+		prevX = x
+	end))
+end
+
+local function handleNosferatu(qte)
+	local pcTpl, mobTpl = qte:FindFirstChild("PC"), qte:FindFirstChild("Mobile")
+	local seen = setmetatable({}, { __mode = "k" })
+
+	local function onMobBtn(btn)
+		if seen[btn] then return end
+		seen[btn] = true
+		task.delay(rng:NextNumber(0.08, 0.15), function()
+			if not unloaded and qte.Parent and btn.Parent == qte and btn.Visible then
+				fireBtn(btn)
+			end
+		end)
+	end
+
+	for _, c in ipairs(qte:GetChildren()) do
+		if c.Name == "ActiveButton" and c:IsA("GuiButton") then onMobBtn(c) end
+	end
+
+	local addConn = bind(activeConns, qte.ChildAdded:Connect(function(c)
+		if c.Name == "ActiveButton" and c:IsA("GuiButton") then onMobBtn(c) end
+	end))
+
+	local rsConn
+	rsConn = bind(activeConns, RunService.RenderStepped:Connect(function()
+		if unloaded or not qte.Parent then
+			if rsConn then rsConn:Disconnect() end
+			if addConn then addConn:Disconnect() end
+			return
+		end
+		for _, c in ipairs(qte:GetChildren()) do
+			if c ~= pcTpl and c ~= mobTpl and c.Name == "PC" and c:IsA("ImageButton") and c.Visible and not seen[c] then
+				local px, col = c.Position.X.Scale, c.ImageColor3
+				if col.R > 0.9 and col.G > 0.9 and col.B > 0.9 and px > 0.35 and px < 0.68 and c.ImageTransparency < 0.45 then
+					local kc = resolveNosKey(c)
+					if kc then
+						seen[c] = true
+						task.delay(rng:NextNumber(0.05, 0.10), function()
+							if not unloaded and qte.Parent and c.Parent == qte then tapKey(kc) end
+						end)
+					end
+				end
+			end
+		end
+	end))
+
+	bind(activeConns, qte.AncestryChanged:Connect(function(_, parent)
+		if not parent then
+			task.delay(0.15, function()
+				local pg = lp:FindFirstChild("PlayerGui")
+				local temp = pg and pg:FindFirstChild("TemporaryUI")
+				if not (temp and temp:FindFirstChild("QTE")) and workspace:GetAttribute("GamepadDisabled") == true then
+					workspace:SetAttribute("GamepadDisabled", false)
+				end
+			end)
+		end
+	end))
+end
+
+local function onQTE(inst)
+	if unloaded or inst.Name ~= "QTE" then return end
+	local line = inst:FindFirstChild("Line")
+	if line then
+		handleAzure(inst, line)
+	elseif inst:FindFirstChild("PC") or inst:FindFirstChild("Mobile") then
+		handleNosferatu(inst)
+	end
+end
+
+local function watchTemp(temp)
+	for _, c in ipairs(temp:GetChildren()) do onQTE(c) end
+	bind(conns, temp.ChildAdded:Connect(onQTE))
+end
+
+local pg = lp:WaitForChild("PlayerGui", 15)
+if pg then
+	local temp = pg:FindFirstChild("TemporaryUI")
+	if temp then watchTemp(temp) end
+	bind(conns, pg.ChildAdded:Connect(function(c)
+		if c.Name == "TemporaryUI" then watchTemp(c) end
+	end))
+end
+
+env.__AutoQTE_Unload = function()
+	unloaded = true
+	unbind(activeConns)
+	unbind(conns)
+end
