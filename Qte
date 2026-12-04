@@ -75,14 +75,26 @@ local function restoreControls()
 		workspace:SetAttribute("GamepadDisabled", false)
 	end
 	pcall(function() GuiService.SelectedObject = nil end)
-	if ctrlMod and type(ctrlMod.Enable) == "function" then
-		pcall(ctrlMod.Enable, ctrlMod, true)
+	pcall(function() UserInputService.ModalEnabled = false end)
+
+	if ctrlMod then
+		if UserInputService.TouchEnabled and type(ctrlMod.OnLastInputTypeChanged) == "function" then
+			pcall(ctrlMod.OnLastInputTypeChanged, ctrlMod, Enum.UserInputType.Touch)
+		end
+		if type(ctrlMod.Enable) == "function" then
+			pcall(ctrlMod.Enable, ctrlMod, true)
+		end
 	end
+
 	if UserInputService.TouchEnabled then
 		local tg = pg and pg:FindFirstChild("TouchGui")
 		if tg and tg:IsA("ScreenGui") then tg.Enabled = true end
-		tapTouch(44, 2, 2)
 	end
+end
+
+local function scheduleRestore()
+	task.delay(0.15, restoreControls)
+	task.delay(0.5, restoreControls)
 end
 
 local function fireBtn(btn)
@@ -171,7 +183,7 @@ local function handleAzure(qte, line)
 	end))
 
 	bind(activeConns, qte.AncestryChanged:Connect(function(_, parent)
-		if not parent then task.delay(0.15, restoreControls) end
+		if not parent then scheduleRestore() end
 	end))
 end
 
@@ -221,7 +233,7 @@ local function handleNosferatu(qte)
 	end))
 
 	bind(activeConns, qte.AncestryChanged:Connect(function(_, parent)
-		if not parent then task.delay(0.15, restoreControls) end
+		if not parent then scheduleRestore() end
 	end))
 end
 
