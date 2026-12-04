@@ -6,6 +6,7 @@ local Players = ref(game:GetService("Players"))
 local RunService = ref(game:GetService("RunService"))
 local UserInputService = ref(game:GetService("UserInputService"))
 local ReplicatedStorage = ref(game:GetService("ReplicatedStorage"))
+local GuiService = ref(game:GetService("GuiService"))
 local VIM = ref(game:GetService("VirtualInputManager"))
 
 local lp = Players.LocalPlayer
@@ -13,12 +14,21 @@ if not lp then return end
 
 local rng = Random.new()
 local conns, activeConns, unloaded = {}, {}, false
-local deviceMod
+local deviceMod, ctrlMod
 
 do
 	local ok, mod = pcall(function() return require(ReplicatedStorage.Modules.Utilities.Device) end)
 	if ok and type(mod) == "table" and type(mod.GetPlayerDevice) == "function" then
 		deviceMod = mod
+	end
+	local ps = lp:FindFirstChild("PlayerScripts")
+	local pm = ps and ps:FindFirstChild("PlayerModule")
+	if pm then
+		local ok2, m = pcall(require, pm)
+		if ok2 and type(m) == "table" and type(m.GetControls) == "function" then
+			local ok3, c = pcall(m.GetControls, m)
+			if ok3 and type(c) == "table" then ctrlMod = c end
+		end
 	end
 end
 
@@ -54,6 +64,25 @@ end
 local function tapTouch(id, x, y)
 	VIM:SendTouchEvent(id, 0, x, y)
 	task.delay(0.03, VIM.SendTouchEvent, VIM, id, 2, x, y)
+end
+
+local function restoreControls()
+	local pg = lp:FindFirstChild("PlayerGui")
+	local temp = pg and pg:FindFirstChild("TemporaryUI")
+	if temp and temp:FindFirstChild("QTE") then return end
+
+	if workspace:GetAttribute("GamepadDisabled") == true then
+		workspace:SetAttribute("GamepadDisabled", false)
+	end
+	pcall(function() GuiService.SelectedObject = nil end)
+	if ctrlMod and type(ctrlMod.Enable) == "function" then
+		pcall(ctrlMod.Enable, ctrlMod, true)
+	end
+	if UserInputService.TouchEnabled then
+		local tg = pg and pg:FindFirstChild("TouchGui")
+		if tg and tg:IsA("ScreenGui") then tg.Enabled = true end
+		tapTouch(44, 2, 2)
+	end
 end
 
 local function fireBtn(btn)
@@ -140,6 +169,10 @@ local function handleAzure(qte, line)
 		end
 		prevX = x
 	end))
+
+	bind(activeConns, qte.AncestryChanged:Connect(function(_, parent)
+		if not parent then task.delay(0.15, restoreControls) end
+	end))
 end
 
 local function handleNosferatu(qte)
@@ -188,15 +221,7 @@ local function handleNosferatu(qte)
 	end))
 
 	bind(activeConns, qte.AncestryChanged:Connect(function(_, parent)
-		if not parent then
-			task.delay(0.15, function()
-				local pg = lp:FindFirstChild("PlayerGui")
-				local temp = pg and pg:FindFirstChild("TemporaryUI")
-				if not (temp and temp:FindFirstChild("QTE")) and workspace:GetAttribute("GamepadDisabled") == true then
-					workspace:SetAttribute("GamepadDisabled", false)
-				end
-			end)
-		end
+		if not parent then task.delay(0.15, restoreControls) end
 	end))
 end
 
